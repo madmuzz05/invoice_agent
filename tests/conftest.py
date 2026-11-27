@@ -25,7 +25,7 @@ _STUB_MODS = [
     "baca_invoice.agents.postprocess", "baca_invoice.agents.segmenter",
     "baca_invoice.tools", "baca_invoice.tools.constants",
     "baca_invoice.tools.combined", "baca_invoice.tools.authenticity",
-    "baca_invoice.tools.pdf",
+    "baca_invoice.tools.pdf", "baca_invoice.tools.pdf_forensics",
 ]
 for _name in _STUB_MODS:
     sys.modules.setdefault(_name, MagicMock())
@@ -37,6 +37,10 @@ os.close(_tmp_db_fd)
 os.environ.setdefault("UPLOAD_DIR", _tmp_upload)
 os.environ.setdefault("SQLITE_DB_PATH", _tmp_db_path)
 os.environ.setdefault("APP_ENV", "development")
+# web.config runs load_dotenv(), which never overrides variables already set. Pin
+# the API key to empty so a developer's .env cannot turn auth on for every test;
+# tests that need auth patch web.security.PINTER_API_KEY themselves.
+os.environ["PINTER_API_KEY"] = ""
 
 # ── Regular imports after stubs are in place ──────────────────────────────
 import asyncio  # noqa: E402
@@ -65,7 +69,9 @@ class MockRunnerService:
         job = self._jobs.get(job_id)
         if job:
             job.status = JobStatus.DONE
-            job.result = {"verdict": "AUTENTIK", "summary": "Test OK", "total_payment": 0.0}
+            job.result = {
+                "verdict": "TIDAK ADA INDIKASI", "summary": "Test OK", "total_payment": 0.0,
+            }
 
     async def eviction_loop(self) -> None:
         await asyncio.sleep(86400)
