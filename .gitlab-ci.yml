@@ -1,19 +1,16 @@
 # Pipeline GitLab kantor — mengikuti pola project pismart lain (UAM-FE, pismart_react).
 #
 #   MR / branch apa pun : lint + test + sbom
-#   development         : + SonarQube, build image :development, deploy otomatis ke server dev
-#   main                : + build image :production, deploy ke server prod saat tombol
-#                           ▶ deploy-production diklik (manual)
+#   main                : + SonarQube, build image :production, deploy ke server prod saat
+#                           tombol ▶ deploy-production diklik (manual)
 #
-# Deploy dev & prod memakai langkah yang sama (.deploy): tulis .env + docker-compose.yml
-# di server lewat SSH, pull image, tunggu container healthy, lalu cek /health dari luar.
+# Deploy (.deploy): tulis .env + docker-compose.yml di server lewat SSH, pull image,
+# tunggu container healthy, lalu cek /health dari luar.
 #
 # Variabel CI/CD yang dibutuhkan (Settings → CI/CD → Variables, masked):
-#   Server (biasanya sudah ada di level group pismart):
-#     SERVER_SSH_USER, SERVER_SSH_PORT
-#     SSH_HOST_PISMART_DEV, SSH_KEY_PISMART_DEV     (dev)
-#     SSH_HOST_PISMART_PROD, SSH_KEY_PISMART_PROD   (prod)
-#   Aplikasi (set per environment scope "development" dan "production"):
+#   Server deploy (variabel group pismart yang sudah ada):
+#     SSH_HOST_PISMART_DEV, SSH_KEY_PISMART_DEV, SERVER_SSH_USER, SERVER_SSH_PORT
+#   Aplikasi (environment scope "production" atau "*"):
 #     APP_HOST_PORT      port di server yang diteruskan ke container (8080)
 #     PINTER_API_KEY     wajib
 #     OPENAI_BASE_URL, OPENAI_API_KEY, OPENAI_MODEL   (mode OpenAI-compatible), atau
@@ -25,7 +22,6 @@
 stages:
   - code-quality
   - code-security
-  - development
   - production
 
 default:
@@ -35,7 +31,6 @@ default:
 variables:
   PYTHON_IMAGE: python:3.12-slim
   DOCKER_IMAGE_TAG: '${CI_REGISTRY_IMAGE}:${CI_COMMIT_SHORT_SHA}'
-  DOCKER_IMAGE_LATEST: '${CI_REGISTRY_IMAGE}:development'
   DOCKER_IMAGE_PRODUCTION: '${CI_REGISTRY_IMAGE}:production'
   APP_NAME: pismart-invoice-agent
   DEPLOY_PATH: deployments/pismart-invoice-agent
@@ -51,8 +46,8 @@ variables:
 workflow:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-    # main & development selalu jalan (build/deploy), walau ada MR terbuka dari branch itu.
-    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "development"'
+    # main selalu jalan (build/deploy).
+    - if: '$CI_COMMIT_BRANCH == "main"'
     # Branch fitur yang punya MR terbuka: cukup pipeline MR, hindari pipeline ganda.
     - if: '$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
       when: never
@@ -69,28 +64,18 @@ workflow:
       - .cache/pip/
     policy: pull-push
 
-# Akses SSH ke server target; DEPLOY_HOST & DEPLOY_SSH_KEY diisi per job (dev/prod).
+# Akses SSH ke server deploy (variabel group pismart).
 .ssh-target:
   image: alpine:3.20
   before_script:
-    - test -n "$DEPLOY_HOST" || { echo "Host server belum di-set"; exit 1; }
-    - test -n "$DEPLOY_SSH_KEY" || { echo "SSH key server belum di-set"; exit 1; }
+    - test -n "$SSH_HOST_PISMART_DEV" || { echo "SSH_HOST_PISMART_DEV belum di-set"; exit 1; }
+    - test -n "$SSH_KEY_PISMART_DEV" || { echo "SSH_KEY_PISMART_DEV belum di-set"; exit 1; }
     - test -n "$SERVER_SSH_USER" && test -n "$SERVER_SSH_PORT"
     - apk add --no-cache openssh-client
     - mkdir -p ~/.ssh
-    - printf '%s\n' "$DEPLOY_SSH_KEY" | tr -d '\r' > ~/.ssh/id_rsa
+    - printf '%s\n' "$SSH_KEY_PISMART_DEV" | tr -d '\r' > ~/.ssh/id_rsa
     - chmod 600 ~/.ssh/id_rsa
-    - export SSH_CMD="ssh -i $HOME/.ssh/id_rsa -p $SERVER_SSH_PORT -o StrictHostKeyChecking=accept-new $SERVER_SSH_USER@$DEPLOY_HOST"
-
-.dev-target:
-  variables:
-    DEPLOY_HOST: '$SSH_HOST_PISMART_DEV'
-    DEPLOY_SSH_KEY: '$SSH_KEY_PISMART_DEV'
-
-.prod-target:
-  variables:
-    DEPLOY_HOST: '$SSH_HOST_PISMART_PROD'
-    DEPLOY_SSH_KEY: '$SSH_KEY_PISMART_PROD'
+    - export SSH_CMD="ssh -i $HOME/.ssh/id_rsa -p $SERVER_SSH_PORT -o StrictHostKeyChecking=accept-new $SERVER_SSH_USER@$SSH_HOST_PISMART_DEV"
 
 #######################################
 # CODE QUALITY
@@ -163,7 +148,7 @@ sast:
         -Dsonar.python.version=3.12 \
         -Dsonar.python.coverage.reportPaths=coverage.xml
   rules:
-    - if: '$CI_COMMIT_BRANCH == "development"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
 
 #######################################
 # SBOM
@@ -220,26 +205,6 @@ sbom:
       --cache=true
       --cache-repo "${CI_REGISTRY_IMAGE}/cache"
 
-build-development:
-  extends: .kaniko-build
-  stage: development
-  needs:
-    - job: lint
-      artifacts: false
-    - job: test
-      artifacts: false
-    - job: sast
-      artifacts: false
-    - job: sbom
-      artifacts: false
-  variables:
-    CHANNEL_IMAGE: '${DOCKER_IMAGE_LATEST}'
-  rules:
-    - if: '$CI_COMMIT_BRANCH == "development"'
-  environment:
-    name: development
-    action: prepare
-
 build-production:
   extends: .kaniko-build
   stage: production
@@ -247,6 +212,8 @@ build-production:
     - job: lint
       artifacts: false
     - job: test
+      artifacts: false
+    - job: sast
       artifacts: false
     - job: sbom
       artifacts: false
@@ -259,7 +226,7 @@ build-production:
     action: prepare
 
 #######################################
-# DEPLOY (DOCKER COMPOSE) — template dev & prod
+# DEPLOY (DOCKER COMPOSE) — template
 #######################################
 .deploy:
   extends: .ssh-target
@@ -319,7 +286,7 @@ build-production:
         runtime:
           name: ${APP_NAME}-runtime
       COMPOSE
-    - echo "Deploying ${DOCKER_IMAGE_TAG} to ${CI_ENVIRONMENT_NAME} ($DEPLOY_HOST:$APP_HOST_PORT)"
+    - echo "Deploying ${DOCKER_IMAGE_TAG} to ${CI_ENVIRONMENT_NAME} ($SSH_HOST_PISMART_DEV:$APP_HOST_PORT)"
     - $SSH_CMD "mkdir -p ~/${DEPLOY_PATH} && umask 077 && cat > ~/${DEPLOY_PATH}/.env" < app.env
     - $SSH_CMD "cat > ~/${DEPLOY_PATH}/docker-compose.yml" < docker-compose.yml
     - |
@@ -354,7 +321,7 @@ build-production:
     # Health check dari luar server (port ter-expose & jaringan), bukan hanya dari container.
     - |
       for i in 1 2 3 4 5 6; do
-        if wget -q -T 5 -O - "http://${DEPLOY_HOST}:${APP_HOST_PORT}/health"; then
+        if wget -q -T 5 -O - "http://${SSH_HOST_PISMART_DEV}:${APP_HOST_PORT}/health"; then
           echo; echo "Health check ${CI_ENVIRONMENT_NAME} passed"; exit 0
         fi
         sleep 5
@@ -376,36 +343,10 @@ build-production:
       ENDSSH
 
 #######################################
-# DEVELOPMENT — otomatis setiap push ke development
-#######################################
-deploy-development:
-  extends: [.deploy, .dev-target]
-  stage: development
-  resource_group: development
-  needs: [build-development]
-  rules:
-    - if: '$CI_COMMIT_BRANCH == "development"'
-  environment:
-    name: development
-    url: http://${SSH_HOST_PISMART_DEV}:${APP_HOST_PORT}
-
-restart-development:
-  extends: [.restart, .dev-target]
-  stage: development
-  needs: []
-  rules:
-    - if: '$CI_COMMIT_BRANCH == "development"'
-      when: manual
-      allow_failure: true
-  environment:
-    name: development
-    action: access
-
-#######################################
 # PRODUCTION — manual: klik ▶ deploy-production di pipeline main
 #######################################
 deploy-production:
-  extends: [.deploy, .prod-target]
+  extends: .deploy
   stage: production
   resource_group: production
   needs: [build-production]
@@ -416,10 +357,10 @@ deploy-production:
       allow_failure: true
   environment:
     name: production
-    url: http://${SSH_HOST_PISMART_PROD}:${APP_HOST_PORT}
+    url: http://${SSH_HOST_PISMART_DEV}:${APP_HOST_PORT}
 
 restart-production:
-  extends: [.restart, .prod-target]
+  extends: .restart
   stage: production
   needs: []
   rules:
