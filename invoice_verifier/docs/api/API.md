@@ -176,9 +176,14 @@ Liveness check.
 ```json
 {
   "status": "ok",
-  "jobs_active": 0
+  "jobs_active": 0,
+  "jobs_running": 0,
+  "jobs_pending": 0
 }
 ```
+
+`jobs_active` = `jobs_running` + `jobs_pending`. `jobs_running` maksimal `MAX_CONCURRENT_JOBS`;
+bila `jobs_pending` terus naik sementara log tidak menampilkan `Job ... selesai`, job macet.
 
 ---
 

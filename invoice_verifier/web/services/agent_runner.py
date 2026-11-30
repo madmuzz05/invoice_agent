@@ -22,6 +22,7 @@ from google.genai import types as genai_types
 from web.config import (
     APP_NAME,
     IS_PRODUCTION,
+    JOB_TIMEOUT_SECONDS,
     JOB_TTL_SECONDS,
     LLM_MAX_PARALLEL_CALLS,
     LLM_SEND_PAGE_IMAGES,
@@ -72,13 +73,20 @@ class AgentRunnerService:
     def get_job(self, job_id: str) -> Job | None:
         return self._jobs.get(job_id)
 
+    def _count(self, *statuses: JobStatus) -> int:
+        return sum(1 for job in self._jobs.values() if job.status in statuses)
+
     @property
     def active_job_count(self) -> int:
-        return sum(
-            1
-            for job in self._jobs.values()
-            if job.status in (JobStatus.PENDING, JobStatus.RUNNING)
-        )
+        return self._count(JobStatus.PENDING, JobStatus.RUNNING)
+
+    @property
+    def running_job_count(self) -> int:
+        return self._count(JobStatus.RUNNING)
+
+    @property
+    def pending_job_count(self) -> int:
+        return self._count(JobStatus.PENDING)
 
     async def run_job(self, job_id: str) -> None:
         job = self._jobs.get(job_id)
@@ -87,11 +95,21 @@ class AgentRunnerService:
 
         async with self._semaphore:
             job.status = JobStatus.RUNNING
+            started = time.monotonic()
+            logger.info(
+                "Job %s mulai (%s), antre %.1f detik",
+                job_id, job.filename, started - job.created_at,
+            )
             try:
-                job.result = await self._extract_document(job)
+                job.result = await asyncio.wait_for(
+                    self._extract_document(job), JOB_TIMEOUT_SECONDS
+                )
                 job.status = JobStatus.DONE
+                logger.info("Job %s selesai dalam %.1f detik", job_id, time.monotonic() - started)
             except Exception as exc:
-                logger.exception("Job %s failed", job_id)
+                logger.exception(
+                    "Job %s gagal setelah %.1f detik", job_id, time.monotonic() - started
+                )
                 job.status = JobStatus.ERROR
                 job.error = _user_facing_error(exc)
                 job.error_code = classify_error(exc)

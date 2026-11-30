@@ -55,6 +55,8 @@ class MockRunnerService:
     """Synchronous stub for AgentRunnerService — no ADK/Gemini calls."""
 
     active_job_count = 0
+    running_job_count = 0
+    pending_job_count = 0
 
     def __init__(self):
         self._jobs: dict[str, Job] = {}

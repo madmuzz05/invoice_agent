@@ -150,7 +150,9 @@ Edit `.env` — minimal isi kredensial LLM dan `PINTER_API_KEY`. Daftar lengkap:
 | `SQLITE_DB_PATH` | `data/invoice_verifier.db` | Lokasi database job (relatif terhadap `invoice_verifier/`) |
 | `MAX_CONCURRENT_JOBS` | `6` | Job ekstraksi yang berjalan bersamaan (sisanya mengantre) |
 | `PDF_WORKERS` | `2` | Proses worker untuk baca PDF/OCR, terpisah dari proses API agar event loop tidak tertahan. Tiap worker OCR 300 dpi bisa memakai beberapa ratus MB. |
-| `PDF_WORKER_MAX_TASKS` | `50` | Worker PDF didaur ulang setelah sekian tugas (melepas memori MuPDF/Tesseract) |
+| `PDF_WORKER_MAX_TASKS` | `50` | Pool worker PDF diganti setelah rata-rata sekian tugas per worker (melepas memori MuPDF/Tesseract) |
+| `PDF_WORKER_TIMEOUT_SECONDS` | `300` | Batas waktu satu tugas baca/OCR; lewat batas worker dimatikan dan job gagal `LLM_TIMEOUT` |
+| `JOB_TIMEOUT_SECONDS` | `900` | Batas waktu total satu job ekstraksi; lewat batas job gagal `LLM_TIMEOUT` dan slot dilepas |
 | `SQLITE_BUSY_TIMEOUT_SECONDS` | `30` | Lama menunggu lock SQLite sebelum error `database is locked` |
 | `JOB_TTL_SECONDS` | `3600` | Job selesai dihapus dari memori setelah ini (hasil tetap di SQLite) |
 
@@ -394,7 +396,9 @@ Health check server.
 ```json
 {
   "status": "ok",
-  "jobs_active": 2
+  "jobs_active": 2,
+  "jobs_running": 2,
+  "jobs_pending": 0
 }
 ```
 

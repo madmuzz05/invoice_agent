@@ -107,6 +107,8 @@ async def health() -> dict:
     return {
         "status": "ok",
         "jobs_active": app.state.runner_service.active_job_count,
+        "jobs_running": app.state.runner_service.running_job_count,
+        "jobs_pending": app.state.runner_service.pending_job_count,
     }
 
 
