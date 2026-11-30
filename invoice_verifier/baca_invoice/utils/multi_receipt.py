@@ -86,6 +86,8 @@ def sum_multi_receipts(result: Any) -> dict[str, Any]:
         updates["document_count"] = len(amounts)
     if result.subtotal > 0:
         updates["subtotal"] = total
-    if subtype == "fuel" and all(quantity > 0 for quantity in quantities):
+    # Liter hanya dijumlah bila semua baris struk BBM (baris tol quantity=1).
+    only_fuel = set(result.detected_subtypes) <= {"fuel"}
+    if subtype == "fuel" and only_fuel and all(quantity > 0 for quantity in quantities):
         updates["fuel_volume_liters"] = round(sum(quantities), 2)
     return updates

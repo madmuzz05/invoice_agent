@@ -18,7 +18,10 @@ Aplikasi ekstraksi & verifikasi keaslian dokumen perjalanan dinas — tiket, inv
   (`document_count`)
 - **Dokumen campuran** (subtype berbeda, mis. hotel + pesawat) → ekstraksi
   dihentikan (`document_subtype="mixed"`). Pengecualian: paket kendaraan
-  (sewa + tol/BBM) tetap diekstrak sebagai `vehicle_rental`
+  (sewa + tol/BBM) tetap diekstrak sebagai `vehicle_rental`; struk tol + BBM
+  tanpa sewa diekstrak dan dijumlah dengan subtype struk pertama
+- **Dua mata uang** (mis. receipt OTA `IDR 517,755 (USD 28.46)`) → pakai IDR
+  untuk total dan rincian item
 - Pra-proses foto tanpa model: deteksi kotak tiap struk, struk yang ditempel
   menyamping ditegakkan, rotasi halaman PDF dikoreksi
 - Pengecekan deterministik setelah LLM: struk ganda (No. Seri / No. Trans sama)

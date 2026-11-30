@@ -102,12 +102,13 @@ def test_single_call_package_resolves_to_vehicle_rental():
     assert result["total_payment"] == 1525500
 
 
-def test_toll_and_fuel_without_rental_stay_mixed():
+def test_toll_and_fuel_without_rental_are_extracted_not_mixed():
     result = validate_agent_result({
         "doc_type": "receipt", "document_subtype": "toll",
         "detected_subtypes": ["toll", "fuel"], "total_payment": 100000,
     })
-    assert result["document_subtype"] == "mixed"
+    assert result["document_subtype"] == "toll"
+    assert result["total_payment"] == 100000
 
 
 def test_package_items_deduped_by_receipt_serial_and_counted():
