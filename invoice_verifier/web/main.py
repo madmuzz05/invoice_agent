@@ -18,6 +18,7 @@ from web.middleware import RequestIDMiddleware, SecurityHeadersMiddleware
 from web.models.responses import HealthResponse
 from web.models.v1_upload import V1ApiError, V1ErrorResponse
 from web.services.agent_runner import AgentRunnerService
+from web.services.pdf_worker import shutdown_pdf_worker
 
 _STATIC_DIR = Path(__file__).parent / "static"
 
@@ -53,6 +54,7 @@ async def lifespan(app: FastAPI):
         eviction_task.cancel()
         with suppress(asyncio.CancelledError):
             await eviction_task
+        shutdown_pdf_worker()
 
 
 app = FastAPI(

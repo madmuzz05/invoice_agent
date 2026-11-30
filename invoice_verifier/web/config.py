@@ -31,7 +31,14 @@ ENABLE_DOCS: bool = os.getenv("ENABLE_DOCS", "1").lower() not in ("0", "false", 
 UPLOAD_DIR: Path = _path_from_env("UPLOAD_DIR", PROJECT_ROOT / "tmp_uploads")
 APP_NAME: str = "invoice_verifier"
 MAX_UPLOAD_MB: int = int(os.getenv("MAX_UPLOAD_MB", "20"))
-MAX_CONCURRENT_JOBS: int = int(os.getenv("MAX_CONCURRENT_JOBS", "10"))
+MAX_CONCURRENT_JOBS: int = max(int(os.getenv("MAX_CONCURRENT_JOBS", "6")), 1)
+# Proses worker untuk baca PDF/OCR (lihat web.services.pdf_worker). Tiap worker
+# OCR 300 dpi bisa memakai beberapa ratus MB; sesuaikan dengan CPU & memori container.
+PDF_WORKERS: int = max(int(os.getenv("PDF_WORKERS", "2")), 1)
+# Worker didaur ulang setelah sekian tugas supaya memori MuPDF/Tesseract dilepas.
+PDF_WORKER_MAX_TASKS: int = max(int(os.getenv("PDF_WORKER_MAX_TASKS", "50")), 1)
+# Detik menunggu lock SQLite sebelum "database is locked".
+SQLITE_BUSY_TIMEOUT_SECONDS: float = float(os.getenv("SQLITE_BUSY_TIMEOUT_SECONDS", "30"))
 # Batas panggilan LLM yang berjalan bersamaan untuk SEMUA job (PDF multi-dokumen
 # diekstrak per dokumen secara paralel). Sesuaikan dengan rate limit endpoint.
 LLM_MAX_PARALLEL_CALLS: int = max(int(os.getenv("LLM_MAX_PARALLEL_CALLS", "4")), 1)

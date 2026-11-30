@@ -30,6 +30,7 @@ from web.config import (
 from web.services.agent_io import run_agent_for_json
 from web.services.job_errors import LLM_RATE_LIMITED, classify_error
 from web.services.jobs import Job, JobStatus, cleanup_job_file
+from web.services.pdf_worker import run_in_pdf_worker
 from web.services.result_validator import validate_agent_result
 
 logger = logging.getLogger(__name__)
@@ -103,8 +104,8 @@ class AgentRunnerService:
         lalu digabung & dijumlahkan di kode supaya transaksi tidak terlewat."""
         groups = None
         content: dict = {}
-        if await asyncio.to_thread(count_pages, job.file_path) > 1:
-            content = await asyncio.to_thread(read_pdf, job.file_path)
+        if await run_in_pdf_worker(count_pages, job.file_path) > 1:
+            content = await run_in_pdf_worker(read_pdf, job.file_path)
             if content.get("success"):
                 groups = await self._segment_pages(job, content["pages"])
 
@@ -126,7 +127,7 @@ class AgentRunnerService:
             analyze_authenticity(
                 content.get("metadata") or {},
                 content.get("full_text", ""),
-                await asyncio.to_thread(analyze_pdf_structure, job.file_path),
+                await run_in_pdf_worker(analyze_pdf_structure, job.file_path),
             )
         )
         final = apply_postprocessing(merged, authenticity_override=authenticity)
@@ -158,7 +159,7 @@ class AgentRunnerService:
             state[PAGE_NUMBERS_STATE_KEY] = pages
         images = []
         if LLM_SEND_PAGE_IMAGES:
-            images = await asyncio.to_thread(scanned_page_images, job.file_path, pages)
+            images = await run_in_pdf_worker(scanned_page_images, job.file_path, pages)
         raw_result = await self._run(
             self._runner, job, suffix, state, f"file_path: {job.file_path}", images
         )
