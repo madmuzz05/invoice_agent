@@ -1,13 +1,21 @@
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator
 import json
 import os
 import re
+from collections.abc import AsyncGenerator
 
 from google.adk.agents import BaseAgent, LlmAgent, SequentialAgent
 from google.adk.agents.invocation_context import InvocationContext
 from google.adk.events import Event, EventActions
+from web.config import (
+    GEMINI_MODEL,
+    LLM_REASONING_EFFORT,
+    OPENAI_API_KEY,
+    OPENAI_BASE_URL,
+    OPENAI_MODEL,
+)
+from web.services.pdf_worker import run_in_pdf_worker
 
 from ..models.travel_document import TravelDocumentResult
 from ..tools.authenticity import analyze_authenticity
@@ -22,13 +30,6 @@ from .postprocess import (
     skip_llm_if_prechecked,
 )
 from .prompts import FORMATTER_PROMPT
-from web.config import (
-    GEMINI_MODEL,
-    LLM_REASONING_EFFORT,
-    OPENAI_API_KEY,
-    OPENAI_BASE_URL,
-    OPENAI_MODEL,
-)
 
 # Mode per dokumen: daftar nomor halaman yang diekstrak (lihat agent_runner).
 PAGE_NUMBERS_STATE_KEY = "page_numbers"
@@ -108,7 +109,9 @@ class ExtractorAgent(BaseAgent):
             # Mode per dokumen: hanya halaman milik dokumen ini (lihat
             # web.services.agent_runner); default semua halaman.
             page_numbers = ctx.session.state.get(PAGE_NUMBERS_STATE_KEY) if ctx.session else None
-            raw_doc = analyze_document(file_path, page_numbers or None)
+            # OCR/baca PDF berat (bisa puluhan detik) → proses worker, supaya event
+            # loop tetap melayani request lain dan commit SQLite.
+            raw_doc = await run_in_pdf_worker(analyze_document, file_path, page_numbers or None)
 
         doc_data_payload = {
             "full_text": raw_doc.get("full_text", ""),

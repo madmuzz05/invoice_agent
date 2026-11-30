@@ -141,6 +141,16 @@
           "jobs_active": {
             "type": "integer",
             "title": "Jobs Active"
+          },
+          "jobs_running": {
+            "type": "integer",
+            "title": "Jobs Running",
+            "default": 0
+          },
+          "jobs_pending": {
+            "type": "integer",
+            "title": "Jobs Pending",
+            "default": 0
           }
         },
         "type": "object",

@@ -31,6 +31,8 @@ router = APIRouter(prefix="/api/pinter", tags=["pinter"])
 
 _MAX_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 _background_tasks: set[asyncio.Task] = set()
+# Jeda retry (detik) saat menyimpan hasil job ke SQLite gagal.
+_PERSIST_RETRY_DELAYS_SECONDS = (1.0, 3.0, 10.0)
 
 ALLOWED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg"}
 
@@ -193,24 +195,48 @@ def _schedule_background(coro) -> None:
     task.add_done_callback(_background_tasks.discard)
 
 
+async def _update_job_with_retry(trx_id: str, **fields) -> None:
+    """update_job dengan retry: kegagalan tulis sesaat (mis. DB terkunci) tidak boleh
+    membuang hasil ekstraksi yang sudah jadi."""
+    for attempt, delay in enumerate((*_PERSIST_RETRY_DELAYS_SECONDS, None), start=1):
+        try:
+            await update_job(trx_id, **fields)
+            return
+        except Exception:
+            if delay is None:
+                raise
+            logger.warning(
+                "trx %s: simpan status '%s' gagal (percobaan %d), ulangi dalam %.0f detik.",
+                trx_id, fields.get("status"), attempt, delay, exc_info=True,
+            )
+            await asyncio.sleep(delay)
+
+
 async def _run_and_persist(trx_id: str, runner_service) -> None:
     try:
         await runner_service.run_job(trx_id)
-        job = runner_service.get_job(trx_id)
-        if job and job.status == JobStatus.DONE:
-            await update_job(trx_id, status="success", result_json=job.result)
-        else:
-            await update_job(
-                trx_id,
-                status="fail",
-                error_message=(job.error if job else None) or "Verifikasi gagal.",
-                error_code=(job.error_code if job else None) or EXTRACTION_FAILED,
-            )
     except Exception as exc:
-        logger.exception("run_and_persist gagal untuk trx %s", trx_id)
-        await update_job(
+        logger.exception("run_job gagal untuk trx %s", trx_id)
+        await _update_job_with_retry(
             trx_id, status="fail", error_message=str(exc), error_code=classify_error(exc)
         )
+        return
+
+    job = runner_service.get_job(trx_id)
+    if job and job.status == JobStatus.DONE:
+        fields = {"status": "success", "result_json": job.result}
+    else:
+        fields = {
+            "status": "fail",
+            "error_message": (job.error if job else None) or "Verifikasi gagal.",
+            "error_code": (job.error_code if job else None) or EXTRACTION_FAILED,
+        }
+    try:
+        await _update_job_with_retry(trx_id, **fields)
+    except Exception:
+        # Status tetap 'progress' di DB: PISmart terus polling, dan saat restart job
+        # ditandai JOB_INTERRUPTED sehingga di-upload ulang (tidak dihitung retry).
+        logger.exception("trx %s: hasil job tidak bisa disimpan ke DB", trx_id)
 
 
 def _build_extract_response(trx_id: str, record: dict) -> ExtractResponse:

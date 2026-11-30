@@ -24,9 +24,12 @@ Aplikasi ekstraksi & verifikasi keaslian dokumen perjalanan dinas — tiket, inv
 - Pengecekan deterministik setelah LLM: struk ganda (No. Seri / No. Trans sama)
   dibuang, nominal tol yang ternyata sisa saldo dikoreksi/ditandai, total
   dihitung ulang
-- Analisis keaslian rule-based dari metadata PDF (software pengedit, modifikasi
-  pasca-cetak, provider) → **AUTENTIK**, **MENCURIGAKAN**, **PALSU/DIEDIT**, atau
-  **TIDAK DIVERIFIKASI** (struk kertas tol/BBM/kwitansi sewa)
+- Analisis keaslian rule-based (tanpa LLM) dari metadata PDF dan **forensik
+  struktur PDF** (isi berubah antar revisi, kotak putih menutupi teks, angka
+  tertimpa, font angka asing) → **tingkat indikasi**, bukan vonis:
+  `TIDAK ADA INDIKASI`, `INDIKASI LEMAH`, `INDIKASI KUAT`, atau
+  `TIDAK DAPAT DIANALISIS` (scan/foto struk kertas), lengkap dengan
+  `verdict_description` dan daftar temuan
 - `requires_manual_review` + `review_reasons` untuk hasil yang perlu dicek manusia
 
 ## Cara Kerja
@@ -39,7 +42,8 @@ Aplikasi ekstraksi & verifikasi keaslian dokumen perjalanan dinas — tiket, inv
    scan → JSON `TravelDocumentResult`.
 4. **Post-processing** (tanpa LLM): normalisasi tipe, dedup struk, cek nominal
    tol, penjumlahan, aturan mixed, confidence & alasan review.
-5. **Analisis keaslian** (tanpa LLM) dari metadata file asli.
+5. **Analisis keaslian** (tanpa LLM) dari metadata dan struktur file asli
+   (revisi, kotak putih, angka tertimpa, font asing) → tingkat indikasi.
 
 Detail kontrak response & aturan tiap subtype: [`invoice_verifier/docs/api/API.md`](invoice_verifier/docs/api/API.md).
 
@@ -60,7 +64,8 @@ invoice_agent/
 │   │   │   ├── pdf.py             # Baca PDF/gambar, OCR, gambar halaman untuk LLM
 │   │   │   ├── regions.py         # Deteksi kotak struk & teks menyamping (numpy)
 │   │   │   ├── combined.py        # Baca dokumen + analisis keaslian sekaligus
-│   │   │   ├── authenticity.py    # Analisis keaslian rule-based
+│   │   │   ├── authenticity.py    # Analisis keaslian rule-based (tingkat indikasi)
+│   │   │   ├── pdf_forensics.py   # Forensik struktur PDF (revisi, whiteout, font)
 │   │   │   ├── boarding_pass.py   # Pre-check boarding pass tanpa LLM
 │   │   │   └── constants.py       # Provider & software pengedit
 │   │   └── utils/                 # Aturan murni (mixed, multi dokumen, merge, cek tol, ...)
@@ -143,7 +148,12 @@ Edit `.env` — minimal isi kredensial LLM dan `PINTER_API_KEY`. Daftar lengkap:
 | `MAX_UPLOAD_MB` | `20` | Batas ukuran upload |
 | `UPLOAD_DIR` | `tmp_uploads` | Folder file upload sementara (relatif terhadap `invoice_verifier/`) |
 | `SQLITE_DB_PATH` | `data/invoice_verifier.db` | Lokasi database job (relatif terhadap `invoice_verifier/`) |
-| `MAX_CONCURRENT_JOBS` | `10` | Job ekstraksi yang berjalan bersamaan |
+| `MAX_CONCURRENT_JOBS` | `6` | Job ekstraksi yang berjalan bersamaan (sisanya mengantre) |
+| `PDF_WORKERS` | `2` | Proses worker untuk baca PDF/OCR, terpisah dari proses API agar event loop tidak tertahan. Tiap worker OCR 300 dpi bisa memakai beberapa ratus MB. |
+| `PDF_WORKER_MAX_TASKS` | `50` | Pool worker PDF diganti setelah rata-rata sekian tugas per worker (melepas memori MuPDF/Tesseract) |
+| `PDF_WORKER_TIMEOUT_SECONDS` | `300` | Batas waktu satu tugas baca/OCR; lewat batas worker dimatikan dan job gagal `LLM_TIMEOUT` |
+| `JOB_TIMEOUT_SECONDS` | `900` | Batas waktu total satu job ekstraksi; lewat batas job gagal `LLM_TIMEOUT` dan slot dilepas |
+| `SQLITE_BUSY_TIMEOUT_SECONDS` | `30` | Lama menunggu lock SQLite sebelum error `database is locked` |
 | `JOB_TTL_SECONDS` | `3600` | Job selesai dihapus dari memori setelah ini (hasil tetap di SQLite) |
 
 ## Menjalankan Web App
@@ -222,8 +232,28 @@ file_path: /path/to/dokumen.pdf
 ## Menjalankan Tests
 
 ```bash
+pip install -r requirements-dev.txt
+ruff check .
 pytest tests/ -v
 ```
+
+Tes tidak memanggil LLM dan tidak membaca `PINTER_API_KEY` dari `.env`.
+
+## CI/CD
+
+Repo ini di-mirror ke GitHub dan GitLab kantor. GitLab CI memakai pola yang sama dengan
+project pismart lain (UAM-FE).
+
+| | GitHub Actions (`.github/workflows/ci.yml`) | GitLab CI (`.gitlab-ci.yml`) |
+|---|---|---|
+| PR / MR | ruff, pytest, docker build (tanpa push) | build, ruff, pytest (+ coverage), SBOM Trivy |
+| `development` | sama | + SonarQube, image `:development`, deploy otomatis ke server dev (`SSH_HOST_PISMART_DEV`), health check |
+| `main` | sama | + image `:production`, deploy ke server prod (`SSH_HOST_PISMART_2ND`) saat tombol ▶ `deploy-production` diklik, health check |
+
+Deploy memakai docker compose lewat SSH dan menunggu container healthy. Ada job manual
+`restart-development` / `restart-production`. Variabel CI/CD yang dibutuhkan tertulis di
+bagian atas `.gitlab-ci.yml`. Data SQLite & upload disimpan di volume Docker
+`pismart-invoice-agent-runtime` di masing-masing server, jadi tetap ada saat redeploy.
 
 ## API Endpoint
 
@@ -297,7 +327,8 @@ Poll hasil ekstraksi. Ulangi setiap 3–5 detik sampai `status` bukan `progress`
     "total_payment": 543700.0,
     "currency": "IDR",
     "authenticity": {
-      "verdict": "TIDAK DIVERIFIKASI",
+      "verdict": "TIDAK DAPAT DIANALISIS",
+      "verdict_description": "Keaslian tidak bisa dianalisis dari file ini, misalnya hasil scan/foto struk kertas ...",
       "is_suspicious": false,
       "confidence_score": 0.0,
       "warning_flags": []
@@ -365,7 +396,9 @@ Health check server.
 ```json
 {
   "status": "ok",
-  "jobs_active": 2
+  "jobs_active": 2,
+  "jobs_running": 2,
+  "jobs_pending": 0
 }
 ```
 

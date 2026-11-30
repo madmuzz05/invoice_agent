@@ -12,6 +12,7 @@ from baca_invoice.models.authenticity import DocumentAuthenticity
 from baca_invoice.models.travel_document import TravelDocumentResult
 from baca_invoice.tools.authenticity import analyze_authenticity
 from baca_invoice.tools.pdf import count_pages, read_pdf, scanned_page_images
+from baca_invoice.tools.pdf_forensics import analyze_pdf_structure
 from baca_invoice.utils.merge_documents import merge_document_results
 from baca_invoice.utils.segments import format_pages_for_segmenter, parse_segments
 from google.adk.runners import Runner
@@ -21,6 +22,7 @@ from google.genai import types as genai_types
 from web.config import (
     APP_NAME,
     IS_PRODUCTION,
+    JOB_TIMEOUT_SECONDS,
     JOB_TTL_SECONDS,
     LLM_MAX_PARALLEL_CALLS,
     LLM_SEND_PAGE_IMAGES,
@@ -29,6 +31,7 @@ from web.config import (
 from web.services.agent_io import run_agent_for_json
 from web.services.job_errors import LLM_RATE_LIMITED, classify_error
 from web.services.jobs import Job, JobStatus, cleanup_job_file
+from web.services.pdf_worker import run_in_pdf_worker
 from web.services.result_validator import validate_agent_result
 
 logger = logging.getLogger(__name__)
@@ -70,13 +73,20 @@ class AgentRunnerService:
     def get_job(self, job_id: str) -> Job | None:
         return self._jobs.get(job_id)
 
+    def _count(self, *statuses: JobStatus) -> int:
+        return sum(1 for job in self._jobs.values() if job.status in statuses)
+
     @property
     def active_job_count(self) -> int:
-        return sum(
-            1
-            for job in self._jobs.values()
-            if job.status in (JobStatus.PENDING, JobStatus.RUNNING)
-        )
+        return self._count(JobStatus.PENDING, JobStatus.RUNNING)
+
+    @property
+    def running_job_count(self) -> int:
+        return self._count(JobStatus.RUNNING)
+
+    @property
+    def pending_job_count(self) -> int:
+        return self._count(JobStatus.PENDING)
 
     async def run_job(self, job_id: str) -> None:
         job = self._jobs.get(job_id)
@@ -85,11 +95,21 @@ class AgentRunnerService:
 
         async with self._semaphore:
             job.status = JobStatus.RUNNING
+            started = time.monotonic()
+            logger.info(
+                "Job %s mulai (%s), antre %.1f detik",
+                job_id, job.filename, started - job.created_at,
+            )
             try:
-                job.result = await self._extract_document(job)
+                job.result = await asyncio.wait_for(
+                    self._extract_document(job), JOB_TIMEOUT_SECONDS
+                )
                 job.status = JobStatus.DONE
+                logger.info("Job %s selesai dalam %.1f detik", job_id, time.monotonic() - started)
             except Exception as exc:
-                logger.exception("Job %s failed", job_id)
+                logger.exception(
+                    "Job %s gagal setelah %.1f detik", job_id, time.monotonic() - started
+                )
                 job.status = JobStatus.ERROR
                 job.error = _user_facing_error(exc)
                 job.error_code = classify_error(exc)
@@ -102,8 +122,8 @@ class AgentRunnerService:
         lalu digabung & dijumlahkan di kode supaya transaksi tidak terlewat."""
         groups = None
         content: dict = {}
-        if await asyncio.to_thread(count_pages, job.file_path) > 1:
-            content = await asyncio.to_thread(read_pdf, job.file_path)
+        if await run_in_pdf_worker(count_pages, job.file_path) > 1:
+            content = await run_in_pdf_worker(read_pdf, job.file_path)
             if content.get("success"):
                 groups = await self._segment_pages(job, content["pages"])
 
@@ -122,7 +142,11 @@ class AgentRunnerService:
         merged = TravelDocumentResult.model_validate(merge_document_results(list(results)))
         # Keaslian dinilai dari keseluruhan file (metadata + seluruh teks).
         authenticity = DocumentAuthenticity.model_validate(
-            analyze_authenticity(content.get("metadata") or {}, content.get("full_text", ""))
+            analyze_authenticity(
+                content.get("metadata") or {},
+                content.get("full_text", ""),
+                await run_in_pdf_worker(analyze_pdf_structure, job.file_path),
+            )
         )
         final = apply_postprocessing(merged, authenticity_override=authenticity)
         return validate_agent_result(final.model_dump())
@@ -153,7 +177,7 @@ class AgentRunnerService:
             state[PAGE_NUMBERS_STATE_KEY] = pages
         images = []
         if LLM_SEND_PAGE_IMAGES:
-            images = await asyncio.to_thread(scanned_page_images, job.file_path, pages)
+            images = await run_in_pdf_worker(scanned_page_images, job.file_path, pages)
         raw_result = await self._run(
             self._runner, job, suffix, state, f"file_path: {job.file_path}", images
         )
