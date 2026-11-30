@@ -148,7 +148,10 @@ Edit `.env` — minimal isi kredensial LLM dan `PINTER_API_KEY`. Daftar lengkap:
 | `MAX_UPLOAD_MB` | `20` | Batas ukuran upload |
 | `UPLOAD_DIR` | `tmp_uploads` | Folder file upload sementara (relatif terhadap `invoice_verifier/`) |
 | `SQLITE_DB_PATH` | `data/invoice_verifier.db` | Lokasi database job (relatif terhadap `invoice_verifier/`) |
-| `MAX_CONCURRENT_JOBS` | `10` | Job ekstraksi yang berjalan bersamaan |
+| `MAX_CONCURRENT_JOBS` | `6` | Job ekstraksi yang berjalan bersamaan (sisanya mengantre) |
+| `PDF_WORKERS` | `2` | Proses worker untuk baca PDF/OCR, terpisah dari proses API agar event loop tidak tertahan. Tiap worker OCR 300 dpi bisa memakai beberapa ratus MB. |
+| `PDF_WORKER_MAX_TASKS` | `50` | Worker PDF didaur ulang setelah sekian tugas (melepas memori MuPDF/Tesseract) |
+| `SQLITE_BUSY_TIMEOUT_SECONDS` | `30` | Lama menunggu lock SQLite sebelum error `database is locked` |
 | `JOB_TTL_SECONDS` | `3600` | Job selesai dihapus dari memori setelah ini (hasil tetap di SQLite) |
 
 ## Menjalankan Web App
