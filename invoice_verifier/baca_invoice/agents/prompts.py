@@ -95,7 +95,8 @@ vehicle_rental.
   ["flight"]; PP, transit, e-ticket + boarding pass, beberapa tiket kereta,
   beberapa struk tol/BBM → satu subtype. BUKAN campuran.
 - Campuran HANYA jika nama subtype-nya berbeda (mis. hotel + flight, paket
-  "Pesawat + Hotel", kereta + bus, tol + BBM tanpa sewa kendaraan).
+  "Pesawat + Hotel", kereta + bus). Tol dan/atau BBM (dengan atau tanpa sewa
+  kendaraan) BUKAN campuran, lihat PAKET KENDARAAN & STRUK TOL + BBM.
 - PAKET KENDARAAN: sewa kendaraan + struk tol dan/atau BBM (perjalanan dengan
   mobil sewaan) BUKAN campuran → document_subtype="vehicle_rental",
   detected_subtypes tetap daftar semua (mis. ["vehicle_rental","toll","fuel"]).
@@ -106,6 +107,18 @@ vehicle_rental.
   (mis. PASTEUR) adalah gerbangnya, "Asal Gerbang" = gerbang masuk pada struk
   yang SAMA, BUKAN struk lain.
   Detail sewa dari kwitansi sewa; toll_gate/fuel_type dari struknya.
+- STRUK TOL + BBM tanpa sewa kendaraan (biaya kendaraan satu perjalanan) BUKAN
+  campuran → document_subtype = subtype struk pertama ("fuel" atau "toll"),
+  detected_subtypes = keduanya (mis. ["fuel","toll"]). EKSTRAK LENGKAP:
+  items_purchased = SATU baris per struk (struk BBM: quantity = liter,
+  price = Total Harga; struk tol: quantity 1, price = tarif), deskripsi memuat
+  tanggal, SPBU/gerbang, produk, dan nomor unik ("No. Trans …"/"Seri …").
+  total_payment = jumlah semua struk; document_count = jumlah struk;
+  receipt_number = semua nomor struk dipisah ", ". Blok BBM (gas_station_id,
+  fuel_type, fuel_price_per_liter dari struk BBM pertama; fuel_volume_liters =
+  total liter struk BBM SAJA) DAN blok TOL (toll_gate, vehicle_class dari struk
+  tol pertama) diisi semua; merchant_name/transaction_date dari struk pertama;
+  payment_method dari struk (mis. "CASH, e-Toll BCA").
 - Subtype ditentukan dari JENIS TRANSAKSI tiap struk, bukan dari kata lokasi.
   toll HANYA jika ada struk dengan penanda transaksi tol: "Asal Gerbang",
   "Gerbang", "Gol"/golongan kendaraan, "Sisa Saldo", kartu e-Toll/e-money,
@@ -173,6 +186,15 @@ dibuang.
   sama, selain itu 0. Field detail lain (hotel, rute, tanggal, gerbang, SPBU,
   merchant) dari dokumen pertama; trip_type tetap mengikuti semua segmen.
   summary sebut jumlah dokumen dan total keseluruhan.
+- MATA UANG GANDA (umum di hotel/pesawat OTA, mis. "Total Charge IDR 517,755
+  (USD 28.46)"): jika ada nominal IDR, PAKAI IDR. currency="IDR",
+  total_payment = nominal IDR, dan SEMUA nominal item (items_purchased.price,
+  line_items.unit_price/subtotal, ticket_price) juga IDR. JANGAN tulis angka
+  mata uang asing (28.46) sebagai IDR. Jika rincian (room charges, diskon,
+  pajak) hanya tertulis dalam mata uang asing: satu baris item dengan price =
+  total IDR, subtotal = total IDR, discount/tax/service_fee = 0. Nominal mata
+  uang asing boleh disebut di summary. Pakai mata uang asing hanya jika
+  dokumen sama sekali tidak memuat IDR.
 - subtype=train, ship, bus, atau others → gunakan field COMMON dan isi field
   yang relevan dari dokumen; field khusus hotel/flight yang tidak relevan tetap
   memakai nilai default schema.
@@ -207,7 +229,9 @@ dibuang.
 
 === PARSING ===
 Angka (IDR): "." = ribuan, "," = desimal. "Rp/IDR" prefix diabaikan.
-  "Rp 760.000"→760000, "1.250,75"→1250.75.
+  "Rp 760.000"→760000, "1.250,75"→1250.75. Format Inggris (dokumen OTA
+  berbahasa Inggris) memakai "," = ribuan: "IDR 517,755"→517755,
+  "IDR 1,250,000.00"→1250000. Pemisah diikuti tepat 3 digit = ribuan.
 Tanggal → ISO YYYY-MM-DD. Jam dipisah ke *_time. Tahun tak terbaca → "-".
 
 OUTPUT: HANYA JSON valid TravelDocumentResult. Tidak ada markdown/teks lain.

@@ -258,7 +258,7 @@ oleh `document_agent` dalam satu LLM call:
 2. **`document_subtype`** → `"hotel"` / `"flight"` / `"train"` / `"ship"` / `"bus"` / `"toll"` / `"fuel"` / `"vehicle_rental"` / `"others"` / `"unknown"`
 
 **Dokumen campuran (`mixed`)**: jika satu file berisi >1 subtype berbeda
-(mis. hotel + flight, paket "Pesawat + Hotel", tol + BBM), ekstraksi
+(mis. hotel + flight, paket "Pesawat + Hotel", kereta + bus), ekstraksi
 dihentikan. Response tetap `status="success"` (HTTP 200) dengan
 `document_subtype="mixed"`, `detected_subtypes` (mis. `["hotel","flight"]`),
 semua field data default, `extraction_confidence=0.0`,
@@ -267,7 +267,15 @@ Analisis keaslian tetap disertakan. Status campuran diputuskan oleh sistem
 dari `detected_subtypes` (≥2 subtype **berbeda**), bukan oleh LLM. Satu
 subtype dengan beberapa segmen (PP, transit, e-ticket + boarding pass yang
 sama) atau beberapa dokumen terpisah dengan subtype sama (mis. 2 booking hotel
-berbeda) **tidak** dianggap campuran.
+berbeda) **tidak** dianggap campuran. Biaya kendaraan juga **tidak**
+dianggap campuran: sewa + tol/BBM → `vehicle_rental`; struk tol + BBM tanpa
+sewa → subtype struk pertama (`fuel`/`toll`), `detected_subtypes` berisi
+keduanya, satu baris `items_purchased` per struk, total dijumlah,
+`fuel_volume_liters` = total liter struk BBM saja.
+
+**Dua mata uang** (mis. receipt OTA `Total Charge IDR 517,755 (USD 28.46)`):
+jika ada nominal IDR, `currency="IDR"` dan total serta rincian item memakai
+IDR. Rincian yang hanya tertulis dalam mata uang asing diganti total IDR.
 
 **Struk tol (`toll`) & BBM (`fuel`)** → `doc_type="receipt"` dengan field khusus:
 tol `toll_gate`, `vehicle_class`; BBM `gas_station_id`, `fuel_type`,

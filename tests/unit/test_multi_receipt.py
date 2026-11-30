@@ -89,3 +89,41 @@ def test_document_count_coercion():
     assert TravelDocumentResult(document_count="2").document_count == 2
     assert TravelDocumentResult(document_count=0).document_count == 1
     assert TravelDocumentResult(document_count="dua").document_count == 1
+
+
+def _fuel_and_toll_items():
+    return [
+        {"description": "23/11 SPBU Purwasari PERTAMAX No. Trans 4983818", "quantity": 21.94,
+         "price": 350000},
+        {"description": "27/11 SPBU COCO Cipularang PERTAMAX No. Trans 4452", "quantity": 18.8,
+         "price": 300000},
+        {"description": "23/11 Tol Kalihurip 2 Seri 149562", "quantity": 1, "price": 27000},
+        {"description": "27/11 Tol Blah Batu Seri 375356", "quantity": 1, "price": 51500},
+        {"description": "27/11 Tol Kalihurip Utama 1 Seri 773551", "quantity": 1, "price": 27000},
+    ]
+
+
+def test_fuel_and_toll_receipts_are_summed_without_counting_toll_as_liters():
+    updates = sum_multi_receipts(
+        _result(
+            "fuel", _fuel_and_toll_items(), detected_subtypes=["fuel", "toll"],
+            total_payment=350000, fuel_volume_liters=40.74,
+        )
+    )
+    assert updates == {"total_payment": 755500, "document_count": 5}
+
+
+
+def test_fuel_and_toll_file_is_extracted_not_mixed():
+    from web.services.result_validator import validate_agent_result
+
+    result = validate_agent_result({
+        "doc_type": "receipt", "document_subtype": "fuel", "detected_subtypes": ["fuel", "toll"],
+        "items_purchased": _fuel_and_toll_items(), "total_payment": 755500,
+        "fuel_volume_liters": 40.74, "toll_gate": "Kalihurip 2",
+    })
+    assert result["document_subtype"] == "fuel"
+    assert result["total_payment"] == 755500
+    assert result["fuel_volume_liters"] == 40.74
+    assert result["toll_gate"] == "Kalihurip 2"
+    assert len(result["items_purchased"]) == 5

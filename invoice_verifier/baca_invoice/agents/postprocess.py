@@ -18,6 +18,7 @@ from google.genai import types
 
 from ..models.authenticity import DocumentAuthenticity
 from ..models.travel_document import TravelDocumentResult
+from ..utils.dual_currency import fix_foreign_amounts
 from ..utils.llm_text import answer_text, extract_json_object
 from ..utils.mixed_subtype import MIXED_SUBTYPE, mixed_review_reason, resolve_subtype
 from ..utils.multi_receipt import sum_multi_receipts
@@ -242,6 +243,10 @@ def apply_postprocessing(
         authenticity, updates["document_subtype"]
     )
     intermediate = result.model_copy(update=updates)
+    # Dokumen dua mata uang: rincian mata uang asing tidak boleh tampil sebagai IDR.
+    foreign = fix_foreign_amounts(intermediate)
+    if foreign:
+        intermediate = intermediate.model_copy(update=foreign)
     # Beberapa dokumen sejenis dalam satu file → total = jumlah semua dokumen.
     multi = sum_multi_receipts(intermediate)
     if multi:
