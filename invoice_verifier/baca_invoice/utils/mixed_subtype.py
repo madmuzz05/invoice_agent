@@ -37,28 +37,35 @@ def mixed_review_reason(subtypes: list[str]) -> str:
     )
 
 
-# Paket biaya kendaraan satu perjalanan: sewa kendaraan + tol + BBM bukan
-# dokumen campuran (selama ada sewa kendaraannya) → subtype "vehicle_rental".
+# Biaya kendaraan satu perjalanan bukan dokumen campuran:
+# - sewa kendaraan + tol/BBM → "vehicle_rental";
+# - struk tol + struk BBM (tanpa sewa) → subtype struk pertama ("toll"/"fuel"),
+#   tiap struk jadi satu baris item dan dijumlahkan.
 VEHICLE_RENTAL = "vehicle_rental"
 VEHICLE_GROUP = (VEHICLE_RENTAL, "toll", "fuel")
+ROAD_RECEIPT_GROUP = ("toll", "fuel")
 
 
-def combined_subtype(subtypes: list[str]) -> str | None:
+def combined_subtype(subtypes: list[str], preferred: str | None = None) -> str | None:
     """Subtype gabungan untuk daftar subtype konkret: satu subtype → itu;
-    paket kendaraan (sewa + tol/BBM) → "vehicle_rental"; selain itu None
+    paket kendaraan (sewa + tol/BBM) → "vehicle_rental"; struk tol + BBM →
+    `preferred` jika termasuk, selain itu subtype pertama; selain itu None
     (campuran)."""
     unique = list(dict.fromkeys(subtypes))
     if len(unique) == 1:
         return unique[0]
-    if VEHICLE_RENTAL in unique and set(unique) <= set(VEHICLE_GROUP):
+    if not set(unique) <= set(VEHICLE_GROUP):
+        return None
+    if VEHICLE_RENTAL in unique:
         return VEHICLE_RENTAL
-    return None
+    return preferred if preferred in unique else unique[0]
 
 
 def resolve_subtype(document_subtype: str, detected_subtypes: Any) -> str:
     """Keputusan "mixed" diambil di kode, bukan oleh LLM.
 
     - Paket kendaraan (sewa + tol/BBM) → "vehicle_rental".
+    - Struk tol + BBM tanpa sewa → document_subtype dari LLM ("toll"/"fuel").
     - ≥2 subtype konkret BERBEDA lainnya di detected_subtypes → "mixed".
     - LLM menandai "mixed" padahal hanya ada 1 subtype (mis. 2 booking hotel
       berbeda) → pakai subtype tersebut ("unknown" jika daftar kosong).
@@ -66,7 +73,7 @@ def resolve_subtype(document_subtype: str, detected_subtypes: Any) -> str:
     """
     subtypes = normalize_detected_subtypes(detected_subtypes)
     if len(subtypes) >= 2:
-        return combined_subtype(subtypes) or MIXED_SUBTYPE
+        return combined_subtype(subtypes, document_subtype) or MIXED_SUBTYPE
     if document_subtype == MIXED_SUBTYPE:
         return subtypes[0] if subtypes else "unknown"
     return document_subtype

@@ -481,14 +481,17 @@ function renderReceiptDetail(r) {
     }],
   ]);
 
-  if (r.document_subtype === 'toll') {
+  // Struk tol + BBM dalam satu file: tampilkan kedua blok detail.
+  const hasSubtype = (name) =>
+    r.document_subtype === name || (r.detected_subtypes || []).includes(name);
+  if (hasSubtype('toll') && r.document_subtype !== 'vehicle_rental') {
     $('tab-detail').innerHTML += sections([['Detail Tol', {
       'Gerbang Tol':  r.toll_gate,
       'Golongan':     r.vehicle_class,
       'Plat Nomor':   r.vehicle_plate,
     }]]);
   }
-  if (r.document_subtype === 'fuel') {
+  if (hasSubtype('fuel') && r.document_subtype !== 'vehicle_rental') {
     $('tab-detail').innerHTML += sections([['Detail BBM', {
       'No. SPBU':        r.gas_station_id,
       'Jenis BBM':       r.fuel_type,

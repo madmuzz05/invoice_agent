@@ -129,3 +129,23 @@ def test_merge_keeps_inner_documents_of_a_segment():
     result = validate_agent_result(merge_document_results([toll, single]))
     assert result["document_count"] == 3
     assert result["total_payment"] == 569500
+
+
+def test_merge_fuel_and_toll_receipts_are_summed_not_mixed():
+    fuel = _doc(
+        doc_type="receipt", document_subtype="fuel", detected_subtypes=["fuel"],
+        merchant_name="SPBU Purwasari", fuel_type="PERTAMAX", total_payment=350000,
+        fuel_volume_liters=21.94, fuel_price_per_liter=15950, receipt_number="4983818",
+    )
+    toll = _doc(
+        doc_type="receipt", document_subtype="toll", detected_subtypes=["toll"],
+        merchant_name="Jasa Marga", toll_gate="Kalihurip 2", vehicle_class="Gol I",
+        total_payment=27000, receipt_number="149562",
+    )
+    result = validate_agent_result(merge_document_results([fuel, toll]))
+    assert result["document_subtype"] == "fuel"
+    assert result["detected_subtypes"] == ["fuel", "toll"]
+    assert result["total_payment"] == 377000
+    assert result["fuel_volume_liters"] == 21.94
+    assert result["toll_gate"] == "Kalihurip 2"
+    assert len(result["items_purchased"]) == 2

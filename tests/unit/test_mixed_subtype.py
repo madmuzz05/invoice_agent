@@ -83,4 +83,6 @@ def test_resolve_subtype_rules():
 
     assert resolve_subtype("mixed", []) == "unknown"
     assert resolve_subtype("flight", ["flight"]) == "flight"
-    assert resolve_subtype("toll", ["fuel", "toll"]) == "mixed"
+    assert resolve_subtype("toll", ["fuel", "toll"]) == "toll"
+    assert resolve_subtype("mixed", ["fuel", "toll"]) == "fuel"
+    assert resolve_subtype("hotel", ["hotel", "toll"]) == "mixed"
